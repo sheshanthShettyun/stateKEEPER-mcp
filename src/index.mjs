@@ -18,6 +18,7 @@ import {
   isGitRepo,
   hasChanges,
   getHead,
+  gitRoot,
 } from "./git.mjs";
 
 import {
@@ -43,7 +44,8 @@ function fail(message) {
 }
 
 function getCwd() {
-  return process.cwd();
+  const root = gitRoot(process.cwd());
+  return root || process.cwd();
 }
 
 function registerSaveState(server) {

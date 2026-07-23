@@ -104,6 +104,12 @@ export function getHead(cwd) {
   if (exitCode !== 0) return null;
   return stdout;
 }
+
+export function gitRoot(cwd) {
+  const { stdout, exitCode } = execGit(["rev-parse", "--show-toplevel"], cwd);
+  if (exitCode !== 0) return null;
+  return stdout;
+}
 export function diffToHead(cwd) {
   return execGit(["diff", "HEAD"], cwd);
 }
