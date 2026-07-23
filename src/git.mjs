@@ -7,7 +7,7 @@ export function execGit(args, cwd) {
       encoding: "utf-8",
       maxBuffer: 50 * 1024 * 1024,
     });
-    return { stdout: stdout.trimEnd(), stderr: "", exitCode: 0 };
+    return { stdout: stdout, stderr: "", exitCode: 0 };
   } catch (err) {
     return {
       stdout: err.stdout?.trimEnd() || "",
@@ -52,7 +52,7 @@ export function getRef(name, cwd) {
     cwd
   );
   if (exitCode !== 0 || !stdout) return null;
-  return stdout;
+  return stdout.trim();
 }
 
 export function deleteRef(name, cwd) {
@@ -102,13 +102,13 @@ export function hasChanges(cwd) {
 export function getHead(cwd) {
   const { stdout, exitCode } = execGit(["rev-parse", "HEAD"], cwd);
   if (exitCode !== 0) return null;
-  return stdout;
+  return stdout.trim();
 }
 
 export function gitRoot(cwd) {
   const { stdout, exitCode } = execGit(["rev-parse", "--show-toplevel"], cwd);
   if (exitCode !== 0) return null;
-  return stdout;
+  return stdout.trim();
 }
 export function diffToHead(cwd) {
   return execGit(["diff", "HEAD"], cwd);
