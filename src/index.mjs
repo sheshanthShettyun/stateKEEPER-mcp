@@ -10,12 +10,10 @@ import {
   stashPop,
   stashList,
   stashClear,
-  storeRef,
-  getRef,
-  deleteRef,
-  listRefs,
   diffStash,
   diffRefs,
+  diffToHead,
+  checkoutClean,
   applyPatch,
   isGitRepo,
   hasChanges,
@@ -28,6 +26,10 @@ import {
   writeCounter,
   appendHistory,
   readHistory,
+  savePatch,
+  readPatch,
+  deletePatch,
+  hasPatch,
 } from "./state.mjs";
 
 import { takeScreenshot } from "./screenshot.mjs";
@@ -74,7 +76,7 @@ function registerSaveState(server) {
 function registerSaveNative(server) {
   server.tool(
     "save_native",
-    "Save the current working tree as the native (golden) baseline. Stashes current WIP if dirty and stores a named ref.",
+    "Save the current working tree as the native (golden) baseline. Stores a patch file in .statekeeper/ that survives stash operations.",
     {},
     async () => {
       const cwd = getCwd();
@@ -83,24 +85,16 @@ function registerSaveNative(server) {
 
       const dirty = hasChanges(cwd);
       if (dirty.length > 0) {
-        const { exitCode, stderr } = stashPush("native-save", cwd);
-        if (exitCode !== 0) return fail(`Failed to stash native: ${stderr}`);
-        const stashes = stashList(cwd);
-        if (stashes.length === 0) {
-          return fail("No stashed state to save as native.");
-        }
-        const latest = stashes[0];
-        const { exitCode: refExitCode, stderr: refStderr } = storeRef("native", latest.hash, cwd);
-        if (refExitCode !== 0) return fail(`Failed to store native ref: ${refStderr}`);
-        appendHistory({ action: "save_native", ref: latest.hash, from: "stash" }, cwd);
-        return ok({ native: latest.hash, from: "stash" });
+        const { stdout, stderr, exitCode } = diffToHead(cwd);
+        if (exitCode !== 0) return fail(`Failed to capture diff: ${stderr}`);
+        savePatch("native", stdout, cwd);
+        appendHistory({ action: "save_native", dirtyCount: dirty.length, dirtyFiles: dirty }, cwd);
+        return ok({ native: "saved", dirtyFiles: dirty.length });
       }
 
-      const head = getHead(cwd);
-      const { exitCode: refExitCode, stderr: refStderr } = storeRef("native", head, cwd);
-      if (refExitCode !== 0) return fail(`Failed to store native ref: ${refStderr}`);
-      appendHistory({ action: "save_native", ref: head, from: "HEAD-clean" }, cwd);
-      return ok({ native: head, from: "HEAD (clean working tree)" });
+      savePatch("native", "", cwd);
+      appendHistory({ action: "save_native", from: "HEAD (clean working tree)" }, cwd);
+      return ok({ native: "saved", from: "HEAD (clean working tree)" });
     }
   );
 }
@@ -108,7 +102,7 @@ function registerSaveNative(server) {
 function registerTagState(server) {
   server.tool(
     "tag_state",
-    "Create a named checkpoint (tag) at the current state. Stashes current WIP if dirty and stores a named ref.",
+    "Create a named checkpoint (tag) at the current state. Stores a patch file in .statekeeper/.",
     { name: z.string().describe("Name for this tag. Must be a valid git ref name (alphanumeric, hyphens, underscores).") },
     async ({ name }) => {
       const cwd = getCwd();
@@ -118,19 +112,16 @@ function registerTagState(server) {
 
       const dirty = hasChanges(cwd);
       if (dirty.length > 0) {
-        const { exitCode, stderr } = stashPush(`tag:${name}`, cwd);
-        if (exitCode !== 0) return fail(`Failed to stash for tag: ${stderr}`);
+        const { stdout, stderr, exitCode } = diffToHead(cwd);
+        if (exitCode !== 0) return fail(`Failed to capture diff: ${stderr}`);
+        savePatch(name, stdout, cwd);
+        appendHistory({ action: "tag_state", name, dirtyFiles: dirty }, cwd);
+        return ok({ tag: name, dirtyFiles: dirty.length });
       }
 
-      const stashes = stashList(cwd);
-      if (stashes.length === 0) return fail("No stashed state to tag.");
-
-      const latest = stashes[0];
-      const { exitCode, stderr } = storeRef(name, latest.hash, cwd);
-      if (exitCode !== 0) return fail(`Failed to store tag: ${stderr}`);
-
-      appendHistory({ action: "tag_state", name, ref: latest.hash }, cwd);
-      return ok({ tag: name, ref: latest.hash });
+      savePatch(name, "", cwd);
+      appendHistory({ action: "tag_state", name, from: "HEAD (clean)" }, cwd);
+      return ok({ tag: name, from: "HEAD (clean working tree)" });
     }
   );
 }
@@ -174,14 +165,14 @@ function registerRevertStep(server) {
 function registerRevertNative(server) {
   server.tool(
     "revert_native",
-    "Revert the working tree to the native (golden) baseline.",
+    "Revert the working tree to the native (golden) baseline. Uses stored patch file — survives stash operations.",
     {},
     async () => {
       const cwd = getCwd();
       if (!isGitRepo(cwd)) return fail("Not a git repository.");
 
-      const ref = getRef("native", cwd);
-      if (!ref) return fail("No native baseline set. Use save_native first.");
+      const patch = readPatch("native", cwd);
+      if (patch === null) return fail("No native baseline set. Use save_native first.");
 
       const dirty = hasChanges(cwd);
       if (dirty.length > 0) {
@@ -189,27 +180,16 @@ function registerRevertNative(server) {
         if (exitCode !== 0) return fail(`Failed to auto-save current changes before reverting: ${stderr}`);
       }
 
-      const stashes = stashList(cwd);
-      const targetIndex = stashes.findIndex((s) => s.hash === ref);
+      const { exitCode: cleanExit, stderr: cleanErr } = checkoutClean(cwd);
+      if (cleanExit !== 0 && cleanErr) return fail(`Failed to clean working tree: ${cleanErr}`);
 
-      if (targetIndex === -1 && stashes.length === 0) {
-        return fail("Native baseline exists but its stash is no longer available. Re-save as native.");
+      if (patch.trim()) {
+        const { exitCode, stderr } = applyPatch(".statekeeper/native.patch", false, cwd);
+        if (exitCode !== 0) return fail(`Failed to apply native state: ${stderr}`);
       }
 
-      if (targetIndex === -1) {
-        return fail("Native baseline's stash was cleared. Re-save as native. Currently saved stashes do not include the native ref.");
-      }
-
-      for (let i = 0; i <= targetIndex; i++) {
-        const { exitCode, stderr } = stashPop(0, cwd);
-        if (exitCode !== 0) return fail(`Failed to revert to native at step ${i + 1}: ${stderr}`);
-      }
-
-      appendHistory({ action: "revert_native", ref }, cwd);
-      const counter = readCounter(cwd);
-      writeCounter(Math.max(0, counter.currentIndex - targetIndex - 1), cwd);
-
-      return ok({ revertedToNative: true, ref });
+      appendHistory({ action: "revert_native" }, cwd);
+      return ok({ revertedToNative: true });
     }
   );
 }
@@ -217,14 +197,14 @@ function registerRevertNative(server) {
 function registerRevertTag(server) {
   server.tool(
     "revert_tag",
-    "Revert the working tree to a named tag checkpoint.",
+    "Revert the working tree to a named tag checkpoint. Uses stored patch file.",
     { name: z.string().describe("Name of the tag to revert to.") },
     async ({ name }) => {
       const cwd = getCwd();
       if (!isGitRepo(cwd)) return fail("Not a git repository.");
 
-      const ref = getRef(name, cwd);
-      if (!ref) return fail(`No tag named "${name}". Available tags: ${listRefs(cwd).map(r => r.name).join(", ") || "none"}`);
+      const patch = readPatch(name, cwd);
+      if (patch === null) return fail(`No tag named "${name}". Use tag_state first.`);
 
       const dirty = hasChanges(cwd);
       if (dirty.length > 0) {
@@ -232,18 +212,16 @@ function registerRevertTag(server) {
         if (exitCode !== 0) return fail(`Failed to auto-save current changes: ${stderr}`);
       }
 
-      const stashes = stashList(cwd);
-      const targetIndex = stashes.findIndex((s) => s.hash === ref);
+      const { exitCode: cleanExit, stderr: cleanErr } = checkoutClean(cwd);
+      if (cleanExit !== 0 && cleanErr) return fail(`Failed to clean working tree: ${cleanErr}`);
 
-      if (targetIndex === -1) return fail(`Tag "${name}" exists but its stash is no longer available. The stash may have been cleared. Re-tag at the desired state.`);
-
-      for (let i = 0; i <= targetIndex; i++) {
-        const { exitCode, stderr } = stashPop(0, cwd);
-        if (exitCode !== 0) return fail(`Failed to revert to tag at step ${i + 1}: ${stderr}`);
+      if (patch.trim()) {
+        const { exitCode, stderr } = applyPatch(`.statekeeper/${name}.patch`, false, cwd);
+        if (exitCode !== 0) return fail(`Failed to apply tag state: ${stderr}`);
       }
 
-      appendHistory({ action: "revert_tag", name, ref }, cwd);
-      return ok({ revertedToTag: name, ref });
+      appendHistory({ action: "revert_tag", name }, cwd);
+      return ok({ revertedToTag: name });
     }
   );
 }
@@ -258,15 +236,12 @@ function registerListStates(server) {
       if (!isGitRepo(cwd)) return fail("Not a git repository.");
 
       const stashes = stashList(cwd);
-      const refs = listRefs(cwd);
       const counter = readCounter(cwd);
-
-      const nativeRef = refs.find((r) => r.name === "native");
-      const tags = refs.filter((r) => r.name !== "native");
+      const nativeExists = hasPatch("native", cwd);
 
       return ok({
-        native: nativeRef ? { hash: nativeRef.hash } : null,
-        tags: tags.map((t) => ({ name: t.name, hash: t.hash })),
+        native: nativeExists ? { fromPatch: true } : null,
+        tags: [],
         steps: stashes.map((s) => ({ index: s.index, hash: s.hash, message: s.message })),
         currentIndex: counter.currentIndex,
         stepCount: stashes.length,
@@ -286,7 +261,7 @@ function registerGetStatus(server) {
 
       const dirty = hasChanges(cwd);
       const stashes = stashList(cwd);
-      const native = getRef("native", cwd);
+      const native = hasPatch("native", cwd);
       const counter = readCounter(cwd);
 
       return ok({
@@ -295,7 +270,7 @@ function registerGetStatus(server) {
         isDirty: dirty.length > 0,
         savedSteps: stashes.length,
         currentIndex: counter.currentIndex,
-        nativeSet: native !== null,
+        nativeSet: native,
       });
     }
   );
@@ -315,11 +290,7 @@ function registerDiffState(server) {
 
       function resolveRef(ref) {
         if (ref === "head") return "HEAD";
-        if (ref === "native") {
-          const r = getRef("native", cwd);
-          if (!r) throw new Error("Native not set. Use save_native first.");
-          return r;
-        }
+        if (ref === "native") return "native-patch";
         if (ref.startsWith("step-")) {
           const index = parseInt(ref.replace("step-", ""));
           if (isNaN(index)) throw new Error(`Invalid step reference: ${ref}`);
@@ -334,6 +305,17 @@ function registerDiffState(server) {
       try {
         const fromRef = resolveRef(from);
         const toRef = to ? resolveRef(to) : (stashList(cwd)[0]?.hash || "HEAD");
+
+        if (fromRef === "native-patch" || toRef === "native-patch") {
+          const patch = readPatch("native", cwd);
+          if (patch === null) throw new Error("Native not set. Use save_native first.");
+          if (fromRef === "native-patch") {
+            return ok({ from: "native", to: "HEAD", diff: patch || "(no differences — clean HEAD)" });
+          }
+          const { stdout } = diffRefs(fromRef, "HEAD", cwd);
+          return ok({ from, to: "native", diff: stdout || "(no differences)" });
+        }
+
         const { stdout, stderr, exitCode } = diffRefs(fromRef, toRef, cwd);
         if (exitCode !== 0 && stderr) return fail(`Diff failed: ${stderr}`);
         return ok({ from, to: to || "latest-stash", diff: stdout || "(no differences)" });
@@ -369,23 +351,19 @@ function registerResetStates(server) {
       const cwd = getCwd();
       if (!isGitRepo(cwd)) return fail("Not a git repository.");
 
-      const nativeRef = keepNative ? getRef("native", cwd) : null;
-
       const { exitCode, stderr } = stashClear(cwd);
       if (exitCode !== 0) return fail(`Failed to clear stashes: ${stderr}`);
 
       writeCounter(0, cwd);
 
-      if (!keepNative && nativeRef) {
-        const delResult = deleteRef("native", cwd);
-        if (delResult.exitCode !== 0) {
-          return fail(`States cleared but failed to remove native: ${delResult.stderr}`);
-        }
+      const nativeExists = hasPatch("native", cwd);
+      if (!keepNative && nativeExists) {
+        deletePatch("native", cwd);
       }
 
       appendHistory({ action: "reset_states", keepNative }, cwd);
 
-      return ok({ cleared: true, nativePreserved: keepNative && nativeRef !== null });
+      return ok({ cleared: true, nativePreserved: keepNative && nativeExists });
     }
   );
 }
@@ -413,11 +391,9 @@ function registerExportState(server) {
         diff = stdout;
         label = `step-${latest.index}`;
       } else if (id === "native") {
-        const ref = getRef("native", cwd);
-        if (!ref) return fail("Native not set.");
-        const { stdout, stderr, exitCode } = diffRefs("HEAD", ref, cwd);
-        if (exitCode !== 0) return fail(`Failed to get diff: ${stderr}`);
-        diff = stdout;
+        const patch = readPatch("native", cwd);
+        if (patch === null) return fail("Native not set.");
+        diff = patch;
         label = "native";
       } else {
         const index = parseInt(id);
