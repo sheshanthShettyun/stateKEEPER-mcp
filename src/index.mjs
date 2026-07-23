@@ -44,6 +44,7 @@ function fail(message) {
 }
 
 function getCwd() {
+  if (process.env.STATEKEEPER_PROJECT) return process.env.STATEKEEPER_PROJECT;
   const root = gitRoot(process.cwd());
   return root || process.cwd();
 }
