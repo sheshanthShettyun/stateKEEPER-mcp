@@ -85,19 +85,22 @@ function registerSaveNative(server) {
       if (dirty.length > 0) {
         const { exitCode, stderr } = stashPush("native-save", cwd);
         if (exitCode !== 0) return fail(`Failed to stash native: ${stderr}`);
+        const stashes = stashList(cwd);
+        if (stashes.length === 0) {
+          return fail("No stashed state to save as native.");
+        }
+        const latest = stashes[0];
+        const { exitCode: refExitCode, stderr: refStderr } = storeRef("native", latest.hash, cwd);
+        if (refExitCode !== 0) return fail(`Failed to store native ref: ${refStderr}`);
+        appendHistory({ action: "save_native", ref: latest.hash, from: "stash" }, cwd);
+        return ok({ native: latest.hash, from: "stash" });
       }
 
-      const stashes = stashList(cwd);
-      if (stashes.length === 0) {
-        return fail("No stashed state to save as native. Make some changes and save first.");
-      }
-
-      const latest = stashes[0];
-      const { exitCode, stderr } = storeRef("native", latest.hash, cwd);
-      if (exitCode !== 0) return fail(`Failed to store native ref: ${stderr}`);
-
-      appendHistory({ action: "save_native", ref: latest.hash }, cwd);
-      return ok({ native: latest.hash, index: latest.index });
+      const head = getHead(cwd);
+      const { exitCode: refExitCode, stderr: refStderr } = storeRef("native", head, cwd);
+      if (refExitCode !== 0) return fail(`Failed to store native ref: ${refStderr}`);
+      appendHistory({ action: "save_native", ref: head, from: "HEAD-clean" }, cwd);
+      return ok({ native: head, from: "HEAD (clean working tree)" });
     }
   );
 }
@@ -373,10 +376,10 @@ function registerResetStates(server) {
 
       writeCounter(0, cwd);
 
-      if (keepNative && nativeRef) {
+      if (!keepNative && nativeRef) {
         const delResult = deleteRef("native", cwd);
         if (delResult.exitCode !== 0) {
-          return fail(`States cleared but failed to preserve native: ${delResult.stderr}`);
+          return fail(`States cleared but failed to remove native: ${delResult.stderr}`);
         }
       }
 

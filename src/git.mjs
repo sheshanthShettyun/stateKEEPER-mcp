@@ -18,7 +18,7 @@ export function execGit(args, cwd) {
 }
 
 export function stashPush(message, cwd) {
-  return execGit(["stash", "push", "-m", message], cwd);
+  return execGit(["stash", "push", "-u", "-m", message], cwd);
 }
 
 export function stashPop(index, cwd) {
