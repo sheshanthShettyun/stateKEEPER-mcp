@@ -219,7 +219,8 @@ function registerRevertTag(server) {
       if (cleanExit !== 0 && cleanErr) return fail(`Failed to clean working tree: ${cleanErr}`);
 
       if (patch.trim()) {
-        const { exitCode, stderr } = applyPatch(`.statekeeper/${name}.patch`, false, cwd);
+        const patchPath = join(cwd, '.statekeeper', `${name}.patch`);
+        const { exitCode, stderr } = applyPatch(patchPath, false, cwd);
         if (exitCode !== 0) return fail(`Failed to apply tag state: ${stderr}`);
       }
 
