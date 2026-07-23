@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const STATEKEEPER_DIR = ".statekeeper";
