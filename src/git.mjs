@@ -104,3 +104,10 @@ export function getHead(cwd) {
   if (exitCode !== 0) return null;
   return stdout;
 }
+export function diffToHead(cwd) {
+  return execGit(["diff", "HEAD"], cwd);
+}
+
+export function checkoutClean(cwd) {
+  return execGit(["checkout", "."], cwd);
+}

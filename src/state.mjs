@@ -43,3 +43,28 @@ export function readHistory(cwd) {
   if (!content) return [];
   return content.split("\n").map((line) => JSON.parse(line));
 }
+
+export function savePatch(name, content, cwd) {
+  const dir = stateDir(cwd);
+  const file = join(dir, `${name}.patch`);
+  writeFileSync(file, content, "utf-8");
+}
+
+export function readPatch(name, cwd) {
+  const dir = stateDir(cwd);
+  const file = join(dir, `${name}.patch`);
+  if (!existsSync(file)) return null;
+  return readFileSync(file, "utf-8");
+}
+
+export function deletePatch(name, cwd) {
+  const dir = stateDir(cwd);
+  const file = join(dir, `${name}.patch`);
+  if (existsSync(file)) unlinkSync(file);
+}
+
+export function hasPatch(name, cwd) {
+  const dir = stateDir(cwd);
+  const file = join(dir, `${name}.patch`);
+  return existsSync(file);
+}
