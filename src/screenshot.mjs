@@ -14,16 +14,12 @@ export async function takeScreenshot(opts = {}, projectDir) {
 
     const page = await browser.newPage();
 
-    if (viewport) {
-      await page.setViewport({
-        width: viewport.width ?? 1280,
-        height: viewport.height ?? 800,
-      });
-    } else {
-      await page.setViewport({ width: 1280, height: 800 });
-    }
+    const width = viewport?.width ?? 1440;
+    const height = viewport?.height ?? 900;
+    await page.setViewport({ width, height, deviceScaleFactor: 2 });
 
-    await page.goto(url, { waitUntil: "networkidle2", timeout: 30000 });
+    await page.goto(url, { waitUntil: "networkidle0", timeout: 30000 });
+    await new Promise((r) => setTimeout(r, 2000));
 
     const screenshotsDir = join(projectDir, "screenshots");
     if (!existsSync(screenshotsDir)) mkdirSync(screenshotsDir, { recursive: true });
